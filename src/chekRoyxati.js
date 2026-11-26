@@ -4,8 +4,77 @@ import axios from 'axios';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import './chekRoyxati.css';
+import KvitansiyaVaraq, { chekVaqti, digits, groupInt } from './KvitansiyaVaraq';  // chop etiladigan chek bilan bir xil varaq
 
 const BASE_URL = 'https://backendrisola-production.up.railway.app';
+
+// Bazadagi yozuv → chek varag'i uchun maydonlar (Kvitansiya sahifasidagi ko'rinishda)
+const recordToForm = (item) => {
+  const qoshimcha = digits(item.qoshimchatolov);
+  const xona = String(item.amountroom ?? '');
+  return {
+    fullname: item.fullname || '',
+    phonenumber: item.phonenumber || '',
+    location: item.location || '',
+    sana: item.sana || '',
+    summa: groupInt(digits(item.summa)),
+    tartibraqam: item.tartibraqam || '',
+    kvitansiyakod: item.kvitansiyakod || '',
+    kassir: item.kassir || '',
+    qoshimchatolov: Number(qoshimcha) ? groupInt(qoshimcha) : '',   // 0 bo'lsa chekda bo'sh turadi
+    amountpeople: String(item.amountpeople ?? ''),
+    amountroom: xona && xona !== '0' ? xona : '',
+    dollar: item.dollar || '',
+  };
+};
+
+// html2canvas'ning ikki kamchiligini faqat PDF uchun olingan nusxada tuzatamiz
+// (sahifadagi asl varaqqa tegilmaydi):
+const prepareClone = (clonedDoc) => {
+  const win = clonedDoc.defaultView;
+
+  // 1) SVG alohida rasm qilib chiziladi va CSS fayldagi stillarni ko'rmaydi —
+  //    himoya foni chiziqlarining stilini SVG ichiga yozib qo'yamiz.
+  clonedDoc.querySelectorAll('.kv-sheet svg path').forEach(p => {
+    const cs = win.getComputedStyle(p);
+    p.setAttribute('style', [
+      `fill:${cs.fill}`, `stroke:${cs.stroke}`, `stroke-opacity:${cs.strokeOpacity}`,
+      `stroke-width:${cs.strokeWidth}`, `vector-effect:${cs.vectorEffect}`,
+    ].join(';'));
+  });
+
+  // 2) html2canvas input ichidagi matnni pastga surib, kesib chizadi —
+  //    har bir ko'rinadigan inputni aynan o'sha stildagi oddiy blok bilan almashtiramiz.
+  clonedDoc.querySelectorAll('.kv-sheet input').forEach(inp => {
+    const cs = win.getComputedStyle(inp);
+    if (cs.display === 'none') return;
+    const box = clonedDoc.createElement('div');
+    for (let i = 0; i < cs.length; i++) {
+      box.style.setProperty(cs[i], cs.getPropertyValue(cs[i]));
+    }
+    box.style.whiteSpace = 'pre';
+    box.style.overflow = 'hidden';
+    box.textContent = inp.value;
+    inp.replaceWith(box);
+  });
+
+  // 3) Talon | kvitansiya orasidagi uzuq qirqish chizig'i (0.25 mm × 1.6 mm gradient)
+  //    juda ingichka bo'lgani uchun html2canvas uni chiza olmaydi —
+  //    xuddi shu o'lchamdagi kichik bo'laklar bilan almashtiramiz.
+  clonedDoc.querySelectorAll('.kv-sheet .kv-cut').forEach(cut => {
+    const MM = 96 / 25.4;                       // 1 mm = 3.78 px
+    const h = cut.getBoundingClientRect().height;
+    cut.style.background = 'none';
+    const first = cut.firstChild;
+    for (let y = 0; y < h; y += 1.6 * MM) {
+      const dash = clonedDoc.createElement('i');
+      dash.style.cssText =
+        `position:absolute;left:50%;top:${y}px;width:${0.25 * MM}px;height:${Math.min(0.8 * MM, h - y)}px;` +
+        'margin-left:' + (-0.125 * MM) + 'px;background:#000;';
+      cut.insertBefore(dash, first);
+    }
+  });
+};
 
 export default function ChekRoyxati() {
   const [cheklar, setCheklar] = useState([]);
@@ -28,53 +97,12 @@ export default function ChekRoyxati() {
     return `${day}.${month}.${year}`;
   };
 
-  const numberToWordsUzbek = (num) => {
-    const ones = ['', 'bir', 'ikki', 'uch', 'to\'rt', 'besh', 'olti', 'yetti', 'sakkiz', 'to\'qqiz'];
-    const tens = ['', '', 'yigirma', 'o\'ttiz', 'qirq', 'ellik', 'oltmish', 'yetmish', 'sakson', 'to\'qson'];
-    const teens = ['o\'n', 'o\'n bir', 'o\'n ikki', 'o\'n uch', 'o\'n to\'rt', 'o\'n besh', 'o\'n olti', 'o\'n yetti', 'o\'n sakkiz', 'o\'n to\'qqiz'];
-    const thousands = ['', 'ming', 'million', 'milliard'];
-
-    if (num === 0) return 'nol';
-
-    const chunkToWords = (n) => {
-      let str = '';
-      const hundred = Math.floor(n / 100);
-      const rest = n % 100;
-      if (hundred) str += ones[hundred] + ' yuz ';
-      if (rest >= 10 && rest < 20) str += teens[rest - 10] + ' ';
-      else {
-        const ten = Math.floor(rest / 10);
-        const one = rest % 10;
-        if (ten) str += tens[ten] + ' ';
-        if (one) str += ones[one] + ' ';
-      }
-      return str.trim();
-    };
-
-    const parts = [];
-    let i = 0;
-    while (num > 0) {
-      const chunk = num % 1000;
-      if (chunk) {
-        const chunkWords = chunkToWords(chunk);
-        parts.unshift(chunkWords + (thousands[i] ? ' ' + thousands[i] : ''));
-      }
-      num = Math.floor(num / 1000);
-      i++;
-    }
-    return parts.join(' ').trim() + ' so\'m';
-  };
-
   useEffect(() => {
     const fetchData = async () => {
       try {
         const res = await axios.get(`${BASE_URL}/api/userKvitansiya/getUsers`);
         if (res.data.success) {
-          const enrichedData = res.data.data.map(item => ({
-            ...item,
-            sumInWords: numberToWordsUzbek(Number(item.summa || 0))
-          }));
-          setCheklar(enrichedData);
+          setCheklar(res.data.data);
           setError('');
         } else {
           setError(res.data.message);
@@ -115,20 +143,30 @@ export default function ChekRoyxati() {
   useEffect(() => {
     const generatePDF = async () => {
       if (!selectedItem) return;
-      await new Promise(resolve => setTimeout(resolve, 200));
-      const input = componentRef.current;
-      if (!input) return;
       try {
-        const canvas = await html2canvas(input);
-        const imgData = canvas.toDataURL('image/png');
+        // shrift va logotip to'liq yuklanib, varaq chizilib bo'lishini kutamiz
+        if (document.fonts?.ready) await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const input = componentRef.current;
+        if (!input) return;
+        await Promise.all([...input.querySelectorAll('img')].map(img =>
+          img.complete ? null : new Promise(resolve => { img.onload = img.onerror = resolve; })
+        ));
+
+        const canvas = await html2canvas(input, {
+          scale: 4,                 // tiniq bo'lishi uchun (~380 dpi)
+          backgroundColor: '#ffffff',
+          useCORS: true,
+          logging: false,
+          onclone: prepareClone,
+        });
+        // chop etishdagidek: A4 varaq, chek tepada aniq 210 × 60 mm
         const pdf = new jsPDF('p', 'mm', 'a4');
-        const imgProps = pdf.getImageProperties(imgData);
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-        pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+        pdf.addImage(canvas, 'PNG', 0, 0, 210, 60, undefined, 'FAST');   // 'FAST' — fayl hajmi kichik bo'lsin
         pdf.save(`kvitansiya_${selectedItem.tartibraqam || selectedItem._id}.pdf`);
       } catch (error) {
         console.error('PDF yaratishda xatolik:', error);
+        alert("❌ PDF yaratishda xatolik yuz berdi.");
       } finally {
         setSelectedItem(null);
       }
@@ -137,6 +175,7 @@ export default function ChekRoyxati() {
   }, [selectedItem]);
 
   const handleDownload = (item) => {
+    if (selectedItem) return;   // oldingi PDF hali tayyorlanmoqda
     setSelectedItem(item);
   };
 
@@ -216,7 +255,9 @@ export default function ChekRoyxati() {
                   <td>{Number(item.dollar || 0).toLocaleString()} so'm</td>
                   <td>
                     <button className="delete" onClick={() => handleDelete(item._id)}>O'chirish</button>
-                    <button onClick={() => handleDownload(item)}>Yuklash</button>
+                    <button onClick={() => handleDownload(item)} disabled={!!selectedItem}>
+                      {selectedItem?._id === item._id ? 'Tayyorlanmoqda…' : 'Yuklash'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -248,45 +289,19 @@ export default function ChekRoyxati() {
         </div>
       )}
 
-      <div style={{ position: 'absolute', left: '-9999px', top: 0 }}>
+      {/* PDF uchun yashirin varaq — chop etiladigan chek bilan aynan bir xil (kv-print ko'rinishi) */}
+      <div className="kv-print" aria-hidden="true" style={{ position: 'fixed', left: '-10000px', top: 0, pointerEvents: 'none' }}>
         {selectedItem && (
-          <div ref={componentRef} className="containerKvitansiya">
-            <div className="firstDiv">
-              <h1>{formatDate(selectedItem.createdAt)}</h1>
-              <h1>Naqd pul haqida Kvitansiya</h1>
-              <h1 className='inputCircle'>№ {selectedItem.tartibraqam}</h1>
-            </div>
-            <div className="secondDiv">
-              <h2>Uchish sanasi</h2>
-              <h2 className='inputCircle'>{formatDate(selectedItem.sana)}</h2>
-              <h2>To'lov maqsadi</h2>
-              <h2>Umra hizmati</h2>
-            </div>
-            <div className="thridDiv">
-              <h2>Kim tomonidan to'lov qilindi</h2>
-              <h2 className='inputCircle'>{selectedItem.fullname}</h2>
-              <h2>Necha kishiga to'lov qilindi</h2>
-              <h3 className='inputCircle'>{selectedItem.amountpeople}</h3>
-            </div>
-            <div className="fourthDiv">
-              <h2>Pulni qabul qiluvchi subyekt</h2>
-              <h2>"Risola Travel Lux" MCHJ</h2>
-              <h2 className='inputCircle'>{selectedItem.phonenumber}</h2>
-            </div>
-            <div className="fivethDiv">
-              <div className="summaDiv">
-                <h2>So'z bilan yozilgan summa</h2>
-                <p>{selectedItem.sumInWords}</p>
-              </div>
-              <h2 className='inputCircle'>{selectedItem.location}</h2>
-              <h2 className='inputCircle'>{Number(selectedItem.summa || 0).toLocaleString()} so'm</h2>
-            </div>
-            <div className="sixthDiv">
-              <h2>Qo'shimcha to'lov alohida xona uchun</h2>
-              <h2 className='inputCircle'>{selectedItem.amountroom || '-'}</h2>
-              <h2 className='inputCircle'>{Number(selectedItem.qoshimchatolov || 0).toLocaleString()} so'm</h2>
-            </div>
-          </div>
+          <fieldset className="kv-fieldset" disabled>
+            <KvitansiyaVaraq
+              ref={componentRef}
+              form={recordToForm(selectedItem)}
+              vaqt={chekVaqti(selectedItem.createdAt || Date.now())}
+              ofis={Boolean(selectedItem.kvitansiyakod)}
+              saved
+              readOnly
+            />
+          </fieldset>
         )}
       </div>
     </div>
