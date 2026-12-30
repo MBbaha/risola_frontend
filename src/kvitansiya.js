@@ -19,7 +19,8 @@ const KASSIRLAR = {
            2) Markaziy bank kursi (server orqali)
            3) Markaziy bank kursi — kassirning brauzeridan to'g'ridan-to'g'ri
               (cbu.uz chet eldagi serverlarga javob bermaydi, O'zbekistondan esa ochiladi)
-           4) hech biri bo'lmasa — qo'lda kiritiladi */
+   Kassir ikkita kursdan birini o'zi tanlaydi: bank kursi yoki qo'lda kiritilgan kurs.
+   Bank kursi umuman olinmasa — faqat qo'lda kiritilgani ishlaydi. */
 const CBU_URL = 'https://cbu.uz/uz/arkhiv-kursov-valyut/json/USD/';
 const kursTogri = n => Number.isFinite(n) && n > 5000 && n < 50000;
 
@@ -39,16 +40,17 @@ const cbuBrauzerdan = async () => {
   }
 };
 
-// Qo'lda kiritilgan kurs shu kompyuterda kun oxirigacha eslab qolinadi
+// Qo'lda kiritilgan kurs va kassirning tanlovi shu kompyuterda kun oxirigacha eslab qolinadi
 const QOLDA_KEY = 'kv-qolda-kurs';
 const qoldaOqish = sana => {
   try {
     const s = JSON.parse(localStorage.getItem(QOLDA_KEY) || 'null');
-    return s && s.sana === sana ? s.kurs : '';
-  } catch { return ''; }
+    if (s && s.sana === sana) return { kurs: s.kurs || '', tanlov: s.tanlov === 'qolda' ? 'qolda' : 'bank' };
+  } catch { /* e'tiborsiz */ }
+  return { kurs: '', tanlov: 'bank' };
 };
-const qoldaYozish = (sana, kurs) => {
-  try { localStorage.setItem(QOLDA_KEY, JSON.stringify({ sana, kurs })); } catch { /* e'tiborsiz */ }
+const qoldaYozish = (sana, kurs, tanlov) => {
+  try { localStorage.setItem(QOLDA_KEY, JSON.stringify({ sana, kurs, tanlov })); } catch { /* e'tiborsiz */ }
 };
 
 const MONTHS = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
@@ -151,9 +153,7 @@ function Kvitansiya() {
     tartibraqam: '',
     kvitansiyakod: '',   // Chek ID
     kassir: 'Baxtiyor',
-    qoshimchatolov: '',
     amountpeople: '',
-    amountroom: '',
     location: '',
     dollar: '',          // summaning dollardagi qiymati
     isactive: true,
@@ -172,12 +172,16 @@ function Kvitansiya() {
   const [autoKurs, setAutoKurs] = useState(null);         // { rate, manba, sana }
   const [kursHolat, setKursHolat] = useState('loading');  // loading | ok | error
   const [qoldaKurs, setQoldaKurs] = useState('');
+  const [kursTanlov, setKursTanlov] = useState('bank');   // kassir tanlovi: 'bank' | 'qolda'
+  const qoldaInput = useRef(null);
   const kursDaraja = useRef(0);                           // 3 Kapitalbank, 2 MB (server), 1 MB (brauzer)
   const lastEdited = useRef('uzs');                       // oxirgi yozilgan: 'uzs' yoki 'usd'
 
   useEffect(() => {
     setForm(prev => ({ ...prev, tartibraqam: newNumber() }));
-    setQoldaKurs(qoldaOqish(shortDate));             // bugun qo'lda kiritilgan kurs bo'lsa
+    const bugungi = qoldaOqish(shortDate);           // bugun kiritilgan kurs va tanlov bo'lsa
+    setQoldaKurs(bugungi.kurs);
+    setKursTanlov(bugungi.tanlov);
     fetchKurs(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -212,23 +216,34 @@ function Kvitansiya() {
     if (!kursDaraja.current) setKursHolat('error');
   };
 
+  const tanlaKurs = tanlov => {
+    setKursTanlov(tanlov);
+    qoldaYozish(shortDate, qoldaKurs, tanlov);
+  };
+
+  // qo'lda kurs yozilsa — o'sha kurs tanlangan bo'ladi
   const handleQoldaKurs = e => {
     const v = cleanDecInput(e.target.value);
     setQoldaKurs(v);
-    qoldaYozish(shortDate, v);
+    setKursTanlov('qolda');
+    qoldaYozish(shortDate, v, 'qolda');
   };
 
-  const rate = autoKurs ? autoKurs.rate : parseDec(qoldaKurs);
-  const kursManba = autoKurs ? autoKurs.manba : "Qo'lda kiritilgan";
-  const kursSana = autoKurs ? autoKurs.sana : shortDate;
+  // amaldagi kurs: bank kursi olinmagan bo'lsa — faqat qo'lda kiritilgani
+  const tanlov = kursHolat === 'error' ? 'qolda' : kursTanlov;
+  const qoldaRate = kursTogri(parseDec(qoldaKurs)) ? parseDec(qoldaKurs) : 0;
+  const rate = tanlov === 'qolda' ? qoldaRate : (autoKurs?.rate || 0);
+  const kursManba = tanlov === 'qolda' ? "Qo'lda kiritilgan" : (autoKurs?.manba || '');
+  const kursSana = tanlov === 'qolda' ? shortDate : (autoKurs?.sana || shortDate);
 
   // kurs o'zgarsa — oxirgi yozilgan qiymatdan qayta hisoblash
+  // (kurs yo'q bo'lsa — eski kursda hisoblangan qiymat turib qolmasin)
   useEffect(() => {
-    if (!rate || saved) return;
+    if (saved) return;
     setForm(f =>
       lastEdited.current === 'usd'
-        ? { ...f, summa: fromUsd(f.dollar, rate) || f.summa }
-        : { ...f, dollar: fromUzs(f.summa, rate) || f.dollar }
+        ? { ...f, summa: rate ? fromUsd(f.dollar, rate) || f.summa : '' }
+        : { ...f, dollar: rate ? fromUzs(f.summa, rate) || f.dollar : '' }
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rate]);
@@ -261,8 +276,7 @@ function Kvitansiya() {
     }
 
     let newVal = value;
-    if (name === 'qoshimchatolov') newVal = groupInt(digits(value));
-    if (name === 'amountpeople' || name === 'amountroom') newVal = digits(value).slice(0, 3);
+    if (name === 'amountpeople') newVal = digits(value).slice(0, 3);
     if (name === 'kvitansiyakod') newVal = value.toUpperCase().replace(/\s+/g, '');
     setForm(f => ({ ...f, [name]: newVal }));
   };
@@ -275,7 +289,7 @@ function Kvitansiya() {
       return;
     }
     if (!kursTogri(rate)) {
-      setErrorMsg("Dollar kursi yo'q — pastdagi «Dollar kursi» bo'limida kursni kiriting.");
+      setErrorMsg("Dollar kursi yo'q — pastdagi «Dollar kursi» bo'limida kursni tanlang yoki qo'lda kiriting.");
       return;
     }
     setLoading(true);
@@ -284,8 +298,8 @@ function Kvitansiya() {
         ...form,
         kvitansiyakod: ofis ? form.kvitansiyakod : '',   // Chek ID faqat "Ofis uchun" belgilanganda
         summa: digits(form.summa),
-        qoshimchatolov: digits(form.qoshimchatolov) || '0',
-        amountroom: form.amountroom || '0',
+        qoshimchatolov: '0',        // chekdan olib tashlangan, server uchun 0 yuboriladi
+        amountroom: '0',            // chekdan olib tashlangan, server uchun 0 yuboriladi
         dollar: parseDec(form.dollar).toFixed(2),
         kurs: rate ? String(rate) : '',
         kursmanba: rate ? `${kursManba}, ${kursSana}` : '',
@@ -457,19 +471,11 @@ function Kvitansiya() {
                     </label>
                   </div>
 
-                  <div className="kv-row kv-r2">
+                  <div className="kv-row" style={{ gridTemplateColumns: '1fr' }}>
                     <div className="kv-f">
                       <span className="kv-lbl">To'lov maqsadi</span>
                       <div className="kv-pv kv-static">Umra xizmati</div>
                     </div>
-                    <label className="kv-f">
-                      <span className="kv-lbl">Alohida xona</span>
-                      <input name="amountroom" value={form.amountroom} onChange={handleChange} inputMode="numeric" placeholder="—" />
-                    </label>
-                    <label className="kv-f">
-                      <span className="kv-lbl">Qo'shimcha to'lov</span>
-                      <input name="qoshimchatolov" value={form.qoshimchatolov} onChange={handleChange} inputMode="numeric" placeholder="—" />
-                    </label>
                   </div>
                 </div>
 
@@ -553,36 +559,70 @@ function Kvitansiya() {
               <b>Dollar kursi</b>
               <span className={`kv-kurs-status is-${kursHolat}`}>
                 {kursHolat === 'loading' && 'Yuklanmoqda…'}
-                {kursHolat === 'ok' && `${autoKurs?.manba} · ${autoKurs?.sana}`}
-                {kursHolat === 'error' && 'Avtomatik olinmadi'}
+                {kursHolat === 'ok' && 'Bank kursi olindi'}
+                {kursHolat === 'error' && 'Bank kursi olinmadi'}
               </span>
               <button type="button" className="kv-kurs-refresh" onClick={() => fetchKurs(true)}>↻ Yangilash</button>
             </div>
 
-            {kursHolat === 'error' ? (
-              <label className={`kv-kurs-box ${kursTogri(rate) ? 'is-ok' : 'is-empty'}`}>
-                <span>1 USD =</span>
+            <div className="kv-kurs-grid" role="radiogroup" aria-label="Qaysi kurs bo'yicha hisoblansin">
+              {/* 1) bank kursi */}
+              <label className={`kv-kurs-opt ${tanlov === 'bank' ? 'is-on' : ''} ${kursHolat === 'error' ? 'is-off' : ''}`}>
                 <input
-                  name="qoldaKurs"
-                  value={qoldaKurs}
-                  onChange={handleQoldaKurs}
-                  placeholder="12 100.00"
-                  inputMode="decimal"
-                  autoComplete="off"
+                  type="radio"
+                  name="kursTanlov"
+                  className="kv-kurs-radio"
+                  checked={tanlov === 'bank'}
+                  disabled={kursHolat === 'error'}
+                  onChange={() => tanlaKurs('bank')}
                 />
-                <span>so'm</span>
-                <em>{kursTogri(rate) ? "✓ bugun uchun saqlandi" : "Kursni qo'lda kiriting"}</em>
+                <span className="kv-kurs-dot" aria-hidden="true" />
+                <span className="kv-kurs-info">
+                  <span className="kv-kurs-name">{autoKurs?.manba || 'Bank'} kursi</span>
+                  <span className="kv-kurs-num">
+                    1 USD = <b>{autoKurs ? fmtDec(autoKurs.rate) : kursHolat === 'loading' ? '…' : '—'}</b> so'm
+                  </span>
+                  <em>{autoKurs ? autoKurs.sana : kursHolat === 'loading' ? 'Yuklanmoqda…' : 'Olinmadi'}</em>
+                </span>
               </label>
-            ) : (
-              <div className="kv-kurs-value">
-                1 USD = <b>{kursHolat === 'ok' ? fmtDec(rate) : '…'}</b> so'm
-              </div>
-            )}
+
+              {/* 2) qo'lda kiritilgan kurs */}
+              <label className={`kv-kurs-opt ${tanlov === 'qolda' ? 'is-on' : ''} ${tanlov === 'qolda' && !qoldaRate ? 'is-empty' : ''}`}>
+                <input
+                  type="radio"
+                  name="kursTanlov"
+                  className="kv-kurs-radio"
+                  checked={tanlov === 'qolda'}
+                  onChange={() => { tanlaKurs('qolda'); qoldaInput.current?.focus(); }}
+                />
+                <span className="kv-kurs-dot" aria-hidden="true" />
+                <span className="kv-kurs-info">
+                  <span className="kv-kurs-name">Qo'lda kiritilgan kurs</span>
+                  <span className="kv-kurs-num">
+                    1 USD =
+                    <input
+                      ref={qoldaInput}
+                      name="qoldaKurs"
+                      className="kv-kurs-input"
+                      aria-label="Qo'lda kiritiladigan dollar kursi"
+                      value={qoldaKurs}
+                      onChange={handleQoldaKurs}
+                      onClick={() => tanlaKurs('qolda')}
+                      onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+                      placeholder="0.00"
+                      inputMode="decimal"
+                      autoComplete="off"
+                    />
+                    so'm
+                  </span>
+                  <em>{qoldaRate ? 'Bugun uchun saqlandi' : qoldaKurs ? "Kurs noto'g'ri — tekshiring" : 'Kursni kiriting'}</em>
+                </span>
+              </label>
+            </div>
 
             <p className="kv-kurs-hint">
-              Avval Kapitalbank sotish kursi olinadi, u bo'lmasa — Markaziy bank kursi. Ikkalasi ham olinmasa,
-              kursni qo'lda kiriting (shu kompyuterda bugun kun bo'yi eslab qolinadi). So'mda summa yozsangiz —
-              dollari, dollar yozsangiz — so'mi avtomatik hisoblanadi.
+              Qaysi kurs belgilangan bo'lsa, yuqoridagi summa o'sha kursda hisoblanadi. So'm yozsangiz — dollari,
+              dollar yozsangiz — so'mi chiqadi. Tanlov va qo'lda kiritilgan kurs shu kompyuterda bugun kun bo'yi eslab qolinadi.
             </p>
           </div>
         </fieldset>
