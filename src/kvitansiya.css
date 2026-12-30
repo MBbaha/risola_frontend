@@ -547,45 +547,59 @@
   cursor: pointer;
 }
 .kv-kurs-refresh:hover { background: var(--kv-tint); }
-.kv-kurs-value {
-  margin-top: 10px;
-  padding: 8px 14px;
-  border: 1.5px solid #9fd3b4;
-  border-radius: 8px;
-  background: #f2fbf5;
-  font-size: 14px;
-  color: var(--kv-ink);
-}
-.kv-kurs-value b { font-family: var(--kv-mono); font-size: 20px; color: var(--kv-navy); margin: 0 4px; }
-.kv-kurs-box {
+/* ikkita kurs yonma-yon: kassir birini tanlaydi */
+.kv-kurs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.kv-kurs-opt {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 8px 14px;
+  gap: 14px;
+  padding: 10px 16px;
   border: 1.5px solid #dbe1ec;
   border-radius: 8px;
-  font-size: 14px;
-  cursor: text;
+  background: #fff;
+  cursor: pointer;
 }
-.kv-kurs-box input {
-  width: 150px;
-  border: 0;
-  border-bottom: 1.5px solid var(--kv-line);
-  background: transparent;
-  outline: 0;
+.kv-kurs-opt .kv-kurs-radio { position: absolute; opacity: 0; width: 0; height: 0; }
+.kv-kurs-dot {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #9aa6bd;
+  border-radius: 50%;
+}
+.kv-kurs-info { flex: 1; min-width: 0; }
+.kv-kurs-name { display: block; font-size: 13px; font-weight: 700; color: var(--kv-ink); }
+.kv-kurs-num { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-size: 14px; color: var(--kv-ink); }
+.kv-kurs-num b,
+.kv-kurs-opt .kv-kurs-input {
   font-family: var(--kv-mono);
   font-size: 20px;
   font-weight: 700;
   color: var(--kv-navy);
-  text-align: right;
-  padding: 2px 4px;
 }
-.kv-kurs-box em { margin-left: auto; font-style: normal; font-size: 12.5px; }
-.kv-kurs-box.is-ok { border-color: #9fd3b4; background: #f2fbf5; }
-.kv-kurs-box.is-ok em { color: #1f7a4d; }
-.kv-kurs-box.is-empty { border-color: #e6c35c; background: #fff8e1; }
-.kv-kurs-box.is-empty em { color: #8a5a00; font-weight: 600; }
+.kv-kurs-opt .kv-kurs-input {
+  width: 140px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1.5px solid var(--kv-line);
+  border-radius: 0;
+  background: transparent;
+  outline: 0;
+}
+.kv-kurs-opt .kv-kurs-input:focus { border-bottom-color: var(--kv-navy); background: #fffbe8; }
+.kv-kurs-opt em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; color: var(--kv-muted); }
+.kv-kurs-opt.is-on { border-color: #1f9d55; background: #f2fbf5; }
+.kv-kurs-opt.is-on .kv-kurs-dot { border-color: #1f9d55; }
+.kv-kurs-opt.is-on .kv-kurs-dot::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #1f9d55; }
+.kv-kurs-opt.is-empty { border-color: #e6c35c; background: #fff8e1; }
+.kv-kurs-opt.is-empty em { color: #8a5a00; font-weight: 600; }
+.kv-kurs-opt.is-off { opacity: 0.55; cursor: not-allowed; }
+.kv-kurs-opt:has(.kv-kurs-radio:focus-visible) { box-shadow: 0 0 0 3px rgba(29, 58, 122, 0.18); }
+.kv-fieldset:disabled .kv-kurs-opt { cursor: default; }
+@media (max-width: 640px) { .kv-kurs-grid { grid-template-columns: 1fr; } }
 .kv-kurs-hint { margin-top: 8px; font-size: 12px; color: var(--kv-muted); }
 
 /* ---------- Tugmalar va xabarlar ---------- */
@@ -856,10 +870,10 @@
     row-gap: 0.6mm;
   }
   .kv-row { display: contents; }
-  .kv-fields > .kv-row:nth-child(1) > :nth-child(1) { grid-column: span 2; } /* to'lovchi */
+  .kv-fields > .kv-row:nth-child(1) > :nth-child(1) { grid-column: span 4; } /* to'lovchi */
+  .kv-fields > .kv-row:nth-child(1) > :nth-child(2) { grid-column: span 2; } /* telefon */
   .kv-fields > .kv-row:nth-child(2) > :nth-child(1) { grid-column: span 2; } /* manzil */
   .kv-fields > .kv-row:nth-child(3) > :nth-child(1) { grid-column: span 2; } /* maqsad */
-  .kv-fields > .kv-row:nth-child(3) > :nth-child(3) { grid-column: span 2; } /* qo'shimcha */
 
   .kv-sheet .kv-main input,
   .kv-sheet .kv-pv {
